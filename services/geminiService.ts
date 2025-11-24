@@ -9,6 +9,11 @@ import {
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
 /**
+ * Helper to wait for a specified duration
+ */
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
  * Converts a File object to a Base64 string.
  */
 export const fileToBase64 = (file: File): Promise<string> => {
@@ -113,11 +118,13 @@ export const generateCreativePrompts = async (
 
 /**
  * Generates an image using Imagen 3 based on a text prompt.
+ * Includes retry logic for 429 errors.
  */
 export const generateImageFromPrompt = async (
   prompt: string, 
   aspectRatio: string,
-  styleSuffix: string
+  styleSuffix: string,
+  retries = 3
 ): Promise<string> => {
   
   const fullPrompt = `${prompt}. ${styleSuffix}. High quality, advertisement standard.`;
@@ -137,7 +144,14 @@ export const generateImageFromPrompt = async (
     if (!imageBytes) throw new Error("No image generated");
 
     return `data:image/jpeg;base64,${imageBytes}`;
-  } catch (error) {
+  } catch (error: any) {
+    // Basic Retry Logic for 429 (Rate Limit)
+    if (retries > 0 && (error.status === 429 || error.message?.includes('429') || error.message?.includes('Quota'))) {
+      console.warn(`Rate limit hit for prompt. Retrying... (${retries} left)`);
+      await wait(2000 * (4 - retries)); // Wait 2s, then 4s, then 6s
+      return generateImageFromPrompt(prompt, aspectRatio, styleSuffix, retries - 1);
+    }
+    
     console.error("Image generation error:", error);
     throw error;
   }

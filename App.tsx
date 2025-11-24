@@ -115,43 +115,50 @@ const App: React.FC = () => {
       
       setLoadingStage(`Preparazione di ${prompts.length} varianti...`);
 
-      // 2. Generate Images in Batches
+      // 2. Generate Images Sequentially (to avoid 429 Quota Exceeded)
       const styleDef = STYLES.find(s => s.id === selectedStyle);
       const stylePrompt = styleDef ? styleDef.prompt : '';
       
-      const BATCH_SIZE = 3; 
-      
-      for (let i = 0; i < prompts.length; i += BATCH_SIZE) {
-        const batch = prompts.slice(i, i + BATCH_SIZE);
-        const currentStart = i + 1;
-        const currentEnd = Math.min(i + BATCH_SIZE, prompts.length);
+      for (let i = 0; i < prompts.length; i++) {
+        const prompt = prompts[i];
+        const progress = Math.round(((i) / prompts.length) * 100);
+        setLoadingStage(`Generazione variante ${i + 1} di ${prompts.length} (${progress}%)...`);
         
-        setLoadingStage(`Generazione immagini ${currentStart}-${currentEnd} di ${prompts.length}...`);
-        
-        const batchPromises = batch.map(async (prompt) => {
-           try {
-             const imageUrl = await generateImageFromPrompt(prompt, aspectRatio, stylePrompt);
-             return {
-               id: crypto.randomUUID(),
-               url: imageUrl,
-               prompt: prompt,
-               aspectRatio: aspectRatio,
-               createdAt: new Date()
-             } as AdImage;
-           } catch (e) {
-             console.error("Error generating specific image variant", e);
-             return null;
-           }
-        });
+        try {
+          // Artificial delay to prevent Rate Limiting
+          // We wait 3 seconds between requests to be safe
+          if (i > 0) {
+            await new Promise(resolve => setTimeout(resolve, 3000));
+          }
 
-        const batchResults = await Promise.all(batchPromises);
-        const successfulResults = batchResults.filter((r): r is AdImage => r !== null);
-        setImages(prev => [...successfulResults, ...prev]);
+          const imageUrl = await generateImageFromPrompt(prompt, aspectRatio, stylePrompt);
+          
+          const newImage: AdImage = {
+            id: crypto.randomUUID(),
+            url: imageUrl,
+            prompt: prompt,
+            aspectRatio: aspectRatio,
+            createdAt: new Date()
+          };
+
+          // Add image immediately to the grid
+          setImages(prev => [newImage, ...prev]);
+          
+        } catch (e: any) {
+          console.error(`Error generating image ${i + 1}`, e);
+          
+          // If we hit a hard quota limit, we should stop to avoid spamming errors
+          if (e.toString().includes('429') || e.toString().includes('Quota')) {
+             setError(`Quota API raggiunta dopo ${i} immagini. Generazione interrotta.`);
+             break; 
+          }
+          // For other errors, we try to continue with the next prompt
+        }
       }
 
     } catch (err: any) {
       console.error(err);
-      setError(err.message || "Errore durante la generazione. Verifica la tua API Key o riduci il numero di varianti.");
+      setError(err.message || "Errore durante la generazione.");
     } finally {
       setIsGenerating(false);
       setLoadingStage('');
