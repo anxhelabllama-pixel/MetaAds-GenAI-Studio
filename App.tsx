@@ -1,387 +1,308 @@
-import React, { useState } from 'react';
-import { Header } from './components/Header';
-import { TabSelector } from './components/TabSelector';
-import { ResultsGrid } from './components/ResultsGrid';
-import { InputMode, AdImage } from './types';
-import { ASPECT_RATIOS, DEFAULT_ASPECT_RATIO, STYLES } from './constants';
-import { generateCreativePrompts, generateImageFromPrompt, fileToBase64 } from './services/geminiService';
+import React from 'react';
+
+const featureIcons = [
+  {
+    title: 'Calore istantaneo',
+    description: 'Tre livelli di riscaldamento integrati con batteria USB inclusa.',
+    emoji: '🔥',
+  },
+  {
+    title: 'Ultra morbido',
+    description: 'Felpa in pile ipoallergenico, piacevole sulla pelle.',
+    emoji: '🧸',
+  },
+  {
+    title: 'Resistente a pioggia e vento',
+    description: 'Trattamento idrorepellente con cappuccio regolabile.',
+    emoji: '🌧️',
+  },
+];
+
+const benefits = [
+  'Mantieni il corpo alla temperatura ideale fino a 8 ore consecutive.',
+  'Batteria USB inclusa, si ricarica come lo smartphone e pesa pochissimo.',
+  'Interno in pile traspirante, esterno soft-shell impermeabile.',
+  'Lavabile in lavatrice: basta staccare il powerbank e sei pronto.',
+  'Taglio unisex con zip magnetica: si indossa al volo anche con i guanti.',
+];
+
+const reviews = [
+  {
+    name: 'Giulia, Milano',
+    text: 'Lo uso per andare al lavoro in bici: finalmente arrivo senza tremare. Il calore è uniforme e veloce.',
+    rating: 5,
+  },
+  {
+    name: 'Luca, Torino',
+    text: 'Week-end in montagna a -3°C, non ho mai avuto freddo. La batteria dura davvero tanto.',
+    rating: 5,
+  },
+  {
+    name: 'Sara, Bologna',
+    text: 'Morbido, caldo e bello da vedere. Ho preso una taglia in più per indossarlo sopra i maglioni.',
+    rating: 4,
+  },
+];
+
+const faqs = [
+  {
+    q: 'Quanto dura la batteria?',
+    a: 'Fino a 8 ore con intensità media. Il powerbank incluso si ricarica in 90 minuti con USB-C.',
+  },
+  {
+    q: 'Posso lavarlo?',
+    a: 'Sì. Scollega il powerbank, chiudi la zip e lavalo a 30° in lavatrice oppure a mano.',
+  },
+  {
+    q: 'Che taglia scelgo?',
+    a: 'Vestibilità regolare unisex. Se sei indeciso tra due taglie, scegli quella più ampia per maggior comfort.',
+  },
+  {
+    q: 'È sicuro?',
+    a: 'I circuiti di riscaldamento sono isolati e certificati CE. Il sistema si spegne automaticamente dopo 8 ore.',
+  },
+];
+
+const sizes = ['S', 'M', 'L', 'XL', 'XXL'];
+const colors = [
+  { name: 'Nero grafite', value: '#0f172a' },
+  { name: 'Grigio ghiaccio', value: '#e2e8f0' },
+  { name: 'Blu notte', value: '#0f172a' },
+];
+
+const starRow = (count: number) => '★★★★★☆☆☆☆☆'.slice(0, count).padEnd(5, '☆');
 
 const App: React.FC = () => {
-  // State
-  const [mode, setMode] = useState<InputMode>(InputMode.TEXT);
-  
-  // Input States
-  const [textInput, setTextInput] = useState('');
-  const [linkInputs, setLinkInputs] = useState<string[]>(['']); // Array for multiple links
-  
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]); // Array for multiple images
-  const [previewUrls, setPreviewUrls] = useState<string[]>([]); // Previews for images
-  
-  const [contextInput, setContextInput] = useState(''); 
-  
-  // Config State
-  const [aspectRatio, setAspectRatio] = useState(DEFAULT_ASPECT_RATIO);
-  const [selectedStyle, setSelectedStyle] = useState(STYLES[0].id);
-  const [variationCount, setVariationCount] = useState(4); 
-  
-  // Processing State
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [loadingStage, setLoadingStage] = useState<string>(''); 
-  const [images, setImages] = useState<AdImage[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  // Handlers for Files
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      const filesArray = Array.from(e.target.files);
-      const availableSlots = 5 - selectedFiles.length;
-      
-      if (filesArray.length > availableSlots) {
-        alert(`Puoi caricare massimo 5 immagini in totale. Ne sono state aggiunte solo ${availableSlots}.`);
-      }
-
-      const newFiles = filesArray.slice(0, availableSlots);
-      const newPreviewUrls = newFiles.map(file => URL.createObjectURL(file));
-
-      setSelectedFiles(prev => [...prev, ...newFiles]);
-      setPreviewUrls(prev => [...prev, ...newPreviewUrls]);
-    }
-  };
-
-  const removeFile = (index: number) => {
-    const newFiles = [...selectedFiles];
-    newFiles.splice(index, 1);
-    setSelectedFiles(newFiles);
-
-    const newPreviews = [...previewUrls];
-    URL.revokeObjectURL(newPreviews[index]); // Cleanup memory
-    newPreviews.splice(index, 1);
-    setPreviewUrls(newPreviews);
-  };
-
-  // Handlers for Links
-  const updateLink = (index: number, value: string) => {
-    const newLinks = [...linkInputs];
-    newLinks[index] = value;
-    setLinkInputs(newLinks);
-  };
-
-  const addLinkField = () => {
-    if (linkInputs.length < 5) {
-      setLinkInputs([...linkInputs, '']);
-    }
-  };
-
-  const removeLinkField = (index: number) => {
-    const newLinks = linkInputs.filter((_, i) => i !== index);
-    setLinkInputs(newLinks.length ? newLinks : ['']); // Keep at least one
-  };
-
-  const handleGenerate = async () => {
-    // Validation
-    if (mode === InputMode.TEXT && !textInput.trim()) return setError('Inserisci un testo descrittivo.');
-    
-    const activeLinks = linkInputs.filter(l => l.trim() !== '');
-    if (mode === InputMode.LINK && activeLinks.length === 0) return setError('Inserisci almeno un link valido.');
-    
-    if (mode === InputMode.IMAGE && selectedFiles.length === 0) return setError('Carica almeno un\'immagine di riferimento.');
-    
-    setError(null);
-    setIsGenerating(true);
-    setLoadingStage('Analisi del contesto e creazione prompt...');
-
-    try {
-      let base64Images: string[] = [];
-      
-      // Process Images
-      if (mode === InputMode.IMAGE && selectedFiles.length > 0) {
-        base64Images = await Promise.all(selectedFiles.map(f => fileToBase64(f)));
-      }
-
-      // Determine Input Payload
-      let inputPayload: string | string[] = "";
-      if (mode === InputMode.TEXT) inputPayload = textInput;
-      else if (mode === InputMode.LINK) inputPayload = activeLinks;
-      else inputPayload = "Image provided";
-
-      // 1. Generate Prompts
-      const prompts = await generateCreativePrompts(
-        inputPayload, 
-        mode, 
-        base64Images, 
-        variationCount, 
-        contextInput
-      );
-      
-      setLoadingStage(`Preparazione di ${prompts.length} varianti...`);
-
-      // 2. Generate Images Sequentially (to avoid 429 Quota Exceeded)
-      const styleDef = STYLES.find(s => s.id === selectedStyle);
-      const stylePrompt = styleDef ? styleDef.prompt : '';
-      
-      for (let i = 0; i < prompts.length; i++) {
-        const prompt = prompts[i];
-        const progress = Math.round(((i) / prompts.length) * 100);
-        setLoadingStage(`Generazione variante ${i + 1} di ${prompts.length} (${progress}%)...`);
-        
-        try {
-          // Artificial delay to prevent Rate Limiting
-          // We wait 3 seconds between requests to be safe
-          if (i > 0) {
-            await new Promise(resolve => setTimeout(resolve, 3000));
-          }
-
-          const imageUrl = await generateImageFromPrompt(prompt, aspectRatio, stylePrompt);
-          
-          const newImage: AdImage = {
-            id: crypto.randomUUID(),
-            url: imageUrl,
-            prompt: prompt,
-            aspectRatio: aspectRatio,
-            createdAt: new Date()
-          };
-
-          // Add image immediately to the grid
-          setImages(prev => [newImage, ...prev]);
-          
-        } catch (e: any) {
-          console.error(`Error generating image ${i + 1}`, e);
-          
-          // If we hit a hard quota limit, we should stop to avoid spamming errors
-          if (e.toString().includes('429') || e.toString().includes('Quota')) {
-             setError(`Quota API raggiunta dopo ${i} immagini. Generazione interrotta.`);
-             break; 
-          }
-          // For other errors, we try to continue with the next prompt
-        }
-      }
-
-    } catch (err: any) {
-      console.error(err);
-      setError(err.message || "Errore durante la generazione.");
-    } finally {
-      setIsGenerating(false);
-      setLoadingStage('');
-    }
-  };
+  const [selectedSize, setSelectedSize] = React.useState('L');
+  const [selectedColor, setSelectedColor] = React.useState(colors[0].name);
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <Header />
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-28">
+      <header className="bg-white shadow-sm sticky top-0 z-50">
+        <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 flex items-center justify-center text-white font-bold text-lg shadow">H</div>
+            <div>
+              <p className="text-xs text-slate-500">Heated Hoodie • Edizione 2025</p>
+              <h1 className="text-lg font-semibold">Caldo immediato, zero ingombri</h1>
+            </div>
+          </div>
+          <span className="text-xs font-semibold px-2 py-1 bg-emerald-50 text-emerald-700 rounded-full border border-emerald-100">-42%</span>
+        </div>
+      </header>
 
-      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 h-full">
-          
-          {/* LEFT SIDEBAR: INPUTS */}
-          <div className="lg:col-span-4 flex flex-col gap-6">
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 sticky top-24">
-              <h2 className="text-lg font-bold text-gray-900 mb-4">Configurazione Campagna</h2>
-              
-              <TabSelector currentMode={mode} onModeChange={(m) => { setMode(m); setError(null); }} />
-
-              {/* Main Input Area */}
-              <div className="mb-4">
-                {mode === InputMode.TEXT && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">Descrivi il tuo prodotto/servizio</label>
-                    <textarea
-                      rows={4}
-                      className="w-full rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-3 border"
-                      placeholder="Es. Una scarpa da corsa ergonomica rossa..."
-                      value={textInput}
-                      onChange={(e) => setTextInput(e.target.value)}
-                    />
-                  </div>
-                )}
-
-                {mode === InputMode.LINK && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">URL Siti Web / Landing Pages (Max 5)</label>
-                    <div className="space-y-2">
-                      {linkInputs.map((link, idx) => (
-                        <div key={idx} className="flex gap-2">
-                          <input
-                            type="url"
-                            className="flex-1 rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2.5 border"
-                            placeholder={`https://sito-${idx + 1}.com`}
-                            value={link}
-                            onChange={(e) => updateLink(idx, e.target.value)}
-                          />
-                          {linkInputs.length > 1 && (
-                            <button 
-                              onClick={() => removeLinkField(idx)}
-                              className="text-gray-400 hover:text-red-500 p-2"
-                              title="Rimuovi link"
-                            >
-                              ✕
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                    {linkInputs.length < 5 && (
-                      <button 
-                        onClick={addLinkField}
-                        className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-700 flex items-center gap-1"
-                      >
-                        + Aggiungi altro link
-                      </button>
-                    )}
-                    <p className="text-xs text-gray-500 mt-3">
-                      <span className="inline-block mr-1">⚡</span>
-                      Gemini analizzerà i siti tramite Google Search.
-                    </p>
-                  </div>
-                )}
-
-                {mode === InputMode.IMAGE && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Carica Immagini di Riferimento ({selectedFiles.length}/5)
-                    </label>
-                    
-                    {/* Preview Grid */}
-                    {selectedFiles.length > 0 && (
-                      <div className="grid grid-cols-3 gap-2 mb-3">
-                        {previewUrls.map((url, idx) => (
-                          <div key={idx} className="relative group aspect-square rounded-lg overflow-hidden border border-gray-200">
-                            <img src={url} alt={`Ref ${idx}`} className="w-full h-full object-cover" />
-                            <button 
-                              onClick={() => removeFile(idx)}
-                              className="absolute top-1 right-1 bg-black/50 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs hover:bg-red-600 transition-colors"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Upload Button */}
-                    {selectedFiles.length < 5 && (
-                      <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg hover:bg-gray-50 transition-colors relative">
-                        <div className="space-y-1 text-center">
-                          <svg className="mx-auto h-12 w-12 text-gray-400" stroke="currentColor" fill="none" viewBox="0 0 48 48">
-                            <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                          <div className="flex text-sm text-gray-600 justify-center">
-                            <label htmlFor="file-upload" className="relative cursor-pointer bg-transparent rounded-md font-medium text-blue-600 hover:text-blue-500 focus-within:outline-none">
-                              <span>Carica file</span>
-                              <input 
-                                id="file-upload" 
-                                name="file-upload" 
-                                type="file" 
-                                className="sr-only" 
-                                onChange={handleFileChange} 
-                                accept="image/*"
-                                multiple 
-                              />
-                            </label>
-                          </div>
-                          <p className="text-xs text-gray-500">PNG, JPG fino a 5MB</p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+      <main className="max-w-xl mx-auto px-4 space-y-8">
+        <section className="mt-4 bg-white rounded-3xl overflow-hidden shadow-sm">
+          <div className="relative">
+            <img
+              src="https://images.unsplash.com/photo-1487222477894-8943e31ef7b2?auto=format&fit=crop&w=1200&q=80"
+              alt="Hoodie termico riscaldato"
+              className="w-full h-80 object-cover"
+            />
+            <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between bg-black/70 text-white px-4 py-3 rounded-2xl backdrop-blur">
+              <div>
+                <p className="text-xs uppercase tracking-wide text-amber-200">Pronto alla neve</p>
+                <p className="text-base font-semibold">Impermeabile, antivento, batteria inclusa</p>
               </div>
-
-              {/* Additional Context / Audience / Style Input - VISIBLE FOR ALL MODES */}
-              <div className="mb-6">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Contesto, Target & Stile <span className="text-gray-400 font-normal">(Opzionale)</span>
-                </label>
-                <textarea
-                  rows={3}
-                  className="w-full rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-3 border bg-blue-50/50"
-                  placeholder="Es. Target donne 25-35 anni, stile lussuoso, ambientazione tramonto a Parigi, atmosfera rilassata..."
-                  value={contextInput}
-                  onChange={(e) => setContextInput(e.target.value)}
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  Aggiungi dettagli specifici sul pubblico o sull'ambientazione per guidare l'AI.
-                </p>
+              <span className="text-sm font-semibold bg-white/20 rounded-full px-3 py-1">8h</span>
+            </div>
+          </div>
+          <div className="p-4 space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center text-amber-500 text-lg">★★★★★</div>
+              <p className="text-sm text-slate-600">4.9/5 basato su 1.420 recensioni verificate</p>
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-2xl font-bold text-slate-900">€79,90 <span className="text-base text-slate-500 line-through ml-2">€139,00</span></p>
+                <p className="text-sm text-emerald-600 font-semibold">Spedizione espressa gratuita 24/48h</p>
               </div>
-
-              <div className="space-y-4 border-t border-gray-100 pt-6">
-                 {/* Settings */}
-                 <div>
-                   <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Formato</label>
-                   <div className="grid grid-cols-3 gap-2">
-                      {ASPECT_RATIOS.map(ar => (
-                        <button
-                          key={ar.value}
-                          onClick={() => setAspectRatio(ar.value)}
-                          className={`text-xs py-2 px-1 rounded border transition-colors ${aspectRatio === ar.value ? 'bg-blue-50 border-blue-500 text-blue-700 font-bold' : 'border-gray-200 text-gray-600 hover:border-gray-300'}`}
-                        >
-                          {ar.value}
-                        </button>
-                      ))}
-                   </div>
-                 </div>
-
-                 <div>
-                   <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Stile Visivo (Preset)</label>
-                   <select 
-                    value={selectedStyle} 
-                    onChange={(e) => setSelectedStyle(e.target.value)}
-                    className="block w-full pl-3 pr-10 py-2 text-sm border-gray-300 focus:outline-none focus:ring-blue-500 focus:border-blue-500 rounded-md border"
-                   >
-                      {STYLES.map(s => (
-                        <option key={s.id} value={s.id}>{s.label}</option>
-                      ))}
-                   </select>
-                 </div>
-
-                 <div>
-                   <div className="flex justify-between">
-                     <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Varianti (Bulk)</label>
-                     <span className="text-xs text-blue-600 font-bold">{variationCount}</span>
-                   </div>
-                   <div className="flex items-center gap-3">
-                     <span className="text-xs text-gray-400">1</span>
-                     <input 
-                        type="range" 
-                        min="1" 
-                        max="20" 
-                        step="1" 
-                        value={variationCount} 
-                        onChange={(e) => setVariationCount(parseInt(e.target.value))}
-                        className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                     />
-                     <span className="text-xs text-gray-400">20</span>
-                   </div>
-                   <p className="text-xs text-gray-400 mt-1 text-right">Max 20 per batch</p>
-                 </div>
+              <div className="text-right">
+                <p className="text-xs text-slate-500">Offerta scade tra</p>
+                <p className="text-lg font-semibold">03:42:18</p>
               </div>
+            </div>
+          </div>
+        </section>
 
-              {error && (
-                <div className="mt-4 p-3 bg-red-50 text-red-700 text-sm rounded-md border border-red-200">
-                  {error}
-                </div>
-              )}
+        <section className="bg-white rounded-3xl shadow-sm p-4 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold">Scegli taglia e colore</h2>
+            <p className="text-sm text-slate-500">Vestibilità unisex, morbida ma aderente dove serve.</p>
+          </div>
 
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+            {sizes.map((size) => (
               <button
-                onClick={handleGenerate}
-                disabled={isGenerating}
-                className={`mt-6 w-full flex justify-center py-3 px-4 border border-transparent rounded-md shadow-sm text-sm font-bold text-white transition-all ${
-                  isGenerating 
-                    ? 'bg-gray-400 cursor-not-allowed' 
-                    : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 transform hover:-translate-y-0.5'
+                key={size}
+                onClick={() => setSelectedSize(size)}
+                className={`px-4 py-2 rounded-2xl text-sm font-semibold border transition ${
+                  selectedSize === size
+                    ? 'bg-slate-900 text-white border-slate-900 shadow'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
               >
-                {isGenerating ? loadingStage : 'Genera Ads'}
+                {size}
               </button>
+            ))}
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+            {colors.map((color) => (
+              <button
+                key={color.name}
+                onClick={() => setSelectedColor(color.name)}
+                className={`flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm font-semibold transition w-56 ${
+                  selectedColor === color.name ? 'border-slate-900 bg-slate-900 text-white shadow-sm' : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <span className="w-9 h-9 rounded-xl border shadow-inner" style={{ backgroundColor: color.value }} />
+                <div className="text-left">
+                  <p>{color.name}</p>
+                  <p className="text-xs text-slate-500">Disponibile subito</p>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-100 rounded-2xl">
+            <span className="text-xl">⚡</span>
+            <div>
+              <p className="text-sm font-semibold">Ricevi anche il powerbank slim da 10.000 mAh</p>
+              <p className="text-xs text-emerald-700">Incluso nel prezzo, con cavo USB-C.</p>
+            </div>
+          </div>
+        </section>
+
+        <section className="bg-white rounded-3xl shadow-sm p-4 space-y-4">
+          <div className="flex items-start gap-3">
+            <span className="text-2xl">❄️</span>
+            <div>
+              <h2 className="text-lg font-semibold">Perché è diverso da ogni altra felpa</h2>
+              <p className="text-sm text-slate-600">Ogni dettaglio è pensato per affrontare vento, pioggia e sbalzi di temperatura senza rinunciare allo stile.</p>
             </div>
           </div>
 
-          {/* RIGHT SIDEBAR: RESULTS */}
-          <div className="lg:col-span-8">
-             <ResultsGrid images={images} isGenerating={isGenerating} />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {featureIcons.map((feature) => (
+              <div key={feature.title} className="p-3 rounded-2xl bg-slate-50 border border-slate-100 flex gap-3 items-start">
+                <span className="text-xl">{feature.emoji}</span>
+                <div>
+                  <p className="font-semibold text-sm">{feature.title}</p>
+                  <p className="text-xs text-slate-600 leading-relaxed">{feature.description}</p>
+                </div>
+              </div>
+            ))}
           </div>
 
-        </div>
+          <div className="space-y-3 bg-gradient-to-r from-slate-900 to-slate-800 text-white p-4 rounded-3xl shadow-inner">
+            <p className="text-xs uppercase tracking-wide text-amber-300">Tecnologia Climawarm™</p>
+            <p className="text-sm leading-relaxed">
+              Pannelli in fibra di carbonio su petto, schiena e tasca frontale diffondono il calore in modo uniforme. Il controllo a
+              tre livelli mantiene la temperatura costante senza surriscaldare.
+            </p>
+            <div className="flex items-center gap-3 text-xs text-slate-200">
+              <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20">Livello 1 • 36°C</span>
+              <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20">Livello 2 • 42°C</span>
+              <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20">Livello 3 • 48°C</span>
+            </div>
+          </div>
+        </section>
+
+        <section className="bg-white rounded-3xl shadow-sm p-4 space-y-3">
+          <div className="flex items-start gap-3">
+            <span className="text-2xl">✅</span>
+            <div>
+              <h2 className="text-lg font-semibold">Cosa ami dopo una settimana di uso</h2>
+              <p className="text-sm text-slate-600">Feedback reali della community che lo indossa ogni giorno.</p>
+            </div>
+          </div>
+          <ul className="space-y-2 text-sm text-slate-700">
+            {benefits.map((benefit) => (
+              <li key={benefit} className="flex gap-2">
+                <span className="text-emerald-500 mt-0.5">●</span>
+                <span>{benefit}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="bg-white rounded-3xl shadow-sm p-4 space-y-4">
+          <div className="flex items-start gap-3">
+            <span className="text-2xl">⭐</span>
+            <div>
+              <h2 className="text-lg font-semibold">Recensioni verificate</h2>
+              <p className="text-sm text-slate-600">Clienti soddisfatti che hanno già detto addio al freddo.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3">
+            {reviews.map((review) => (
+              <div key={review.name} className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <div className="flex items-center justify-between text-sm">
+                  <p className="font-semibold">{review.name}</p>
+                  <span className="text-amber-500 font-semibold">{starRow(review.rating)}</span>
+                </div>
+                <p className="text-sm text-slate-700 mt-2 leading-relaxed">“{review.text}”</p>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center gap-3 text-sm text-slate-600">
+            <span className="px-3 py-1 bg-slate-100 rounded-full border border-slate-200">Resi gratuiti 30 giorni</span>
+            <span className="px-3 py-1 bg-slate-100 rounded-full border border-slate-200">Garanzia 2 anni</span>
+          </div>
+        </section>
+
+        <section className="bg-white rounded-3xl shadow-sm p-4 space-y-3">
+          <div className="flex items-start gap-3">
+            <span className="text-2xl">📦</span>
+            <div>
+              <h2 className="text-lg font-semibold">Spedizione & resi</h2>
+              <p className="text-sm text-slate-600">Pensato per l'acquisto da mobile: chiaro, rapido, senza sorprese.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-slate-700">
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+              <p className="font-semibold">Spedizione Express</p>
+              <p className="text-slate-600 mt-1">Gratuita in 24/48h con tracking. Arriva già in confezione regalo.</p>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+              <p className="font-semibold">Cambio taglia facile</p>
+              <p className="text-slate-600 mt-1">Ritiro a domicilio gratuito entro 30 giorni, rimborso immediato.</p>
+            </div>
+          </div>
+        </section>
+
+        <section className="bg-white rounded-3xl shadow-sm p-4 space-y-3">
+          <div className="flex items-start gap-3">
+            <span className="text-2xl">❓</span>
+            <div>
+              <h2 className="text-lg font-semibold">Domande frequenti</h2>
+              <p className="text-sm text-slate-600">Risposte rapide prima di aggiungerlo al carrello.</p>
+            </div>
+          </div>
+          <div className="space-y-3">
+            {faqs.map((item) => (
+              <details key={item.q} className="p-3 rounded-2xl border border-slate-200 bg-slate-50">
+                <summary className="font-semibold text-sm cursor-pointer">{item.q}</summary>
+                <p className="text-sm text-slate-700 mt-2 leading-relaxed">{item.a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
       </main>
+
+      <footer className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 shadow-2xl">
+        <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs text-slate-500">{selectedColor} · Taglia {selectedSize}</p>
+            <p className="text-lg font-bold">€79,90</p>
+            <p className="text-[11px] text-emerald-600 font-semibold">Spedizione gratis oggi</p>
+          </div>
+          <button className="flex-1 bg-gradient-to-r from-amber-400 via-rose-500 to-amber-500 text-white font-semibold py-3 rounded-2xl shadow-lg active:scale-95 transition-transform">
+            Aggiungi al carrello
+          </button>
+        </div>
+      </footer>
     </div>
   );
 };
